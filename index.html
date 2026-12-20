@@ -861,6 +861,7 @@ function importTI(file) {
     A.slice(1).forEach(function (r) {
       var dt = normDate(r[c.date]); if (!dt || !r[c.place]) return;
       var code = c.custId > -1 ? String(r[c.custId] || '').replace(/\D/g, '') : '';
+      if (/^0*$/.test(code)) code = '';
       items.push({ date: dt, place: String(r[c.place]).trim(), purpose: c.purpose > -1 ? String(r[c.purpose]).trim() : '', remark: c.remark > -1 ? String(r[c.remark]).trim() : '',
         cust: c.cust > -1 ? String(r[c.cust]).trim().toUpperCase() : '', custCode: code ? ('0000000000' + code).slice(-10) : '' });
     });
