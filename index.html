@@ -33,6 +33,17 @@ button{cursor:pointer}
 .bar{position:sticky;top:env(safe-area-inset-top,0px);z-index:20;background:var(--blue);color:#fff;display:flex;align-items:center;gap:8px;padding:12px 14px;min-height:56px}
 .bar h1{font-size:18px;margin:0;flex:1;font-weight:650;letter-spacing:.2px}
 .bar .sub{display:block;font-size:12.5px;opacity:.8;font-weight:400}
+.bar.home{flex-direction:column;align-items:stretch;gap:8px;padding:10px 12px 10px}
+.bar.home .row1{display:flex;align-items:center;gap:8px}
+.bar.home h1{flex:1;font-size:17px}
+.fyc{display:flex;align-items:center;background:rgba(255,255,255,.14);border-radius:12px}
+.fyc b{font-size:14.5px;padding:0 4px;white-space:nowrap}
+.fyc button{border:0;background:none;color:#fff;width:34px;height:36px;font-size:20px}
+.qseg{display:flex;gap:4px;background:rgba(255,255,255,.12);border-radius:11px;padding:3px}
+.qseg button{flex:1;border:0;background:none;color:#fff;opacity:.8;padding:6px 0;border-radius:8px;font-weight:650;font-size:14px;line-height:1.15}
+.qseg button small{display:block;font-weight:400;font-size:10.5px;opacity:.85}
+.qseg button.on{background:#fff;color:var(--blue);opacity:1}
+.fyc button:focus-visible,.qseg button:focus-visible{outline:2px solid #fff;outline-offset:1px}
 .ib{background:rgba(255,255,255,.14);border:0;color:#fff;width:40px;height:40px;border-radius:12px;font-size:20px;display:grid;place-items:center}
 .ib:active{background:rgba(255,255,255,.28)}
 
@@ -213,7 +224,7 @@ var KEY = 'tesClaim.v1';
 var DEF_SETTINGS = {
   vehicle: '', rate: 13.85, approvedKm: 4950, defFrom: '09:30', defTo: '18:00', defMode: 'Own Car', hqCity: 'VADODARA',
   myCities: ['VADODARA', 'PADRA', 'DABHOI', 'VAGHODIA', 'BODELI', 'CHHOTAUDAIPUR', 'HALOL', 'GODHRA', 'LUNAWADA', 'DAHOD', 'JHALOD', 'DEOGAD-BARIA', 'ANAND', 'NADIAD', 'RAJPIPLA', 'HAZIRA', 'SURAT'],
-  distributors: [], salesGroup: 'BARODA LPG SA', salesGroupId: '337', roCity: 'SURAT', roCust: '', roCustCode: ''
+  distributors: [], salesGroup: 'BARODA LPG SA', salesGroupId: '337', roCity: 'SURAT', roCust: '', roCustCode: '', hotels: []
 };
 var DB;
 function load() {
@@ -390,13 +401,13 @@ function render() {
 function homeHTML() {
   var fy = view.fy, q = view.q;
   var km = quarterKm(fy, q), ap = S().approvedKm || 0, pct = ap ? Math.min(100, km / ap * 100) : 0;
-  var h = '<div class="bar"><h1>TES Claim<span class="sub">Tour itinerary &amp; expenses</span></h1>' +
-    '<button class="ib" data-go="settings" aria-label="Settings">⚙︎</button></div><div class="wrap">';
-  h += '<div class="fy"><button data-fy="-1" aria-label="Previous year">‹</button><b>FY ' + fy + '-' + String(fy + 1).slice(2) + '</b><button data-fy="1" aria-label="Next year">›</button></div>';
-  h += '<div class="seg">' + [1, 2, 3, 4].map(function (n) {
-    var ms = qMonths(fy, n).map(function (x) { return MONTHS[x[1] - 1]; });
-    return '<button data-q="' + n + '" class="' + (n === q ? 'on' : '') + '">Q' + n + '<small>' + ms[0] + '–' + ms[2] + '</small></button>';
-  }).join('') + '</div>';
+  var h = '<div class="bar home"><div class="row1"><h1>TES Claim</h1>' +
+    '<div class="fyc"><button data-fy="-1" aria-label="Previous year">‹</button><b>FY ' + fy + '-' + String(fy + 1).slice(2) + '</b><button data-fy="1" aria-label="Next year">›</button></div>' +
+    '<button class="ib" data-go="settings" aria-label="Settings">⚙︎</button></div>' +
+    '<div class="qseg">' + [1, 2, 3, 4].map(function (n) {
+      var ms = qMonths(fy, n).map(function (x) { return MONTHS[x[1] - 1]; });
+      return '<button data-q="' + n + '" class="' + (n === q ? 'on' : '') + '" aria-label="Quarter ' + n + ', ' + ms[0] + ' to ' + ms[2] + '">Q' + n + '<small>' + ms[0] + '–' + ms[2] + '</small></button>';
+    }).join('') + '</div></div><div class="wrap">';
   h += '<div class="card"><div class="row"><b class="grow">Own-car km this quarter</b><b>' + num(km) + ' / ' + num(ap) + '</b></div>' +
     '<div class="kmbar"><i class="' + (pct > 90 ? 'hi' : '') + '" style="width:' + pct + '%"></i></div>' +
     '<div class="muted">' + (ap - km >= 0 ? num(ap - km) + ' km left' : num(km - ap) + ' km over the approved limit') + ' · from km entered in this app</div></div>';
@@ -700,6 +711,12 @@ function settingsHTML() {
       return '<button data-editdist="' + x.id + '">' + esc(x.name) + '<small>' + esc(x.town || 'no town') + (x.custCode ? ' · ' + esc(x.custCode) : ' · <span style="color:var(--bad)">no portal customer</span>') + '</small></button>';
     }).join('') + '</div>' : '') +
     '<div class="row"><button class="chip add" data-act="newdist">+ Add distributor</button><button class="chip add" data-act="pastedist">Paste a list</button></div></div>';
+  h += '<div class="sec"><h3>Hotels</h3><div class="muted f">Hotel name, city and GST no. Picked from a list in the hotel stay form.</div>' +
+    (s.hotels.length ? '<div class="list f">' + hotelsSorted('').map(function (x) {
+      var w = gstIssue(x.gstNo, x.city);
+      return '<button data-edithotel="' + x.id + '">' + esc(x.name) + '<small>' + esc(x.city || 'no city') + ' · ' + (x.gstNo ? esc(x.gstNo) : 'no GST no.') + (w ? ' · <span style="color:var(--bad)">check GST</span>' : '') + '</small></button>';
+    }).join('') + '</div>' : '') +
+    '<div class="row"><button class="chip add" data-act="newhotel">+ Add hotel</button><button class="chip add" data-act="pastehotels">Paste a list</button></div></div>';
   h += '<div class="sec"><h3>Backup</h3><div class="muted f">Keep a backup in OneDrive or Files. Safari can clear website data if the app isn\'t used for a while; adding it to the Home Screen helps prevent that.</div>' +
     '<div class="g2"><button class="btn alt" data-act="backup">Save backup</button><label class="btn alt" style="text-align:center">Restore<input type="file" accept=".json,application/json" id="restoreIn" hidden></label></div></div>';
   h += '<div class="muted" style="text-align:center;margin:10px 0 20px">Portal lists from Aarohan TES, scanned 03-10-2026</div></div>';
@@ -825,6 +842,66 @@ function pasteDist() {
     };
   });
 }
+/* ---------- hotel master ---------- */
+function gstIssue(g, city) {
+  g = String(g || '').trim().toUpperCase(); if (!g) return '';
+  if (g.length !== 15) return 'GST no. has ' + g.length + ' characters (should be 15)';
+  if (!/^\d{2}[A-Z]{5}\d{4}[A-Z][0-9A-Z]Z[0-9A-Z]$/.test(g)) return 'GST no. format looks wrong';
+  var cc = CITY_CODE[String(city || '').toUpperCase()];
+  if (cc && cc.slice(0, 2) === '24' && g.slice(0, 2) !== '24') return 'GST no. does not start with 24 (Gujarat)';
+  return '';
+}
+function hotelsSorted(city) {
+  return S().hotels.slice().sort(function (a, b) { var ac = a.city === city ? 0 : 1, bc = b.city === city ? 0 : 1; return ac - bc || a.name.localeCompare(b.name); });
+}
+function lastStay(name, exceptId) {
+  var best = null; name = String(name || '').trim().toLowerCase(); if (!name) return null;
+  Object.keys(DB.fns).forEach(function (id) { (DB.fns[id].hotels || []).forEach(function (h) { if (h.id !== exceptId && String(h.hotel || '').trim().toLowerCase() === name && (!best || h.from > best.from)) best = h; }); });
+  return best;
+}
+function hotelMasterForm(x, isNew) {
+  if (isNew === undefined) isNew = !x; x = x || { id: 'hm' + Date.now(), name: '', city: '', gstNo: '' };
+  sheet(isNew ? 'Add hotel' : 'Edit hotel',
+    '<div class="f"><label for="hmN">Hotel name</label><input class="in" id="hmN" value="' + esc(x.name) + '"></div>' +
+    '<div class="f"><span class="lbl">City</span><button class="in" id="hmC" style="text-align:left">' + esc(x.city || 'Choose…') + '</button></div>' +
+    '<div class="f"><label for="hmG">GST no.</label><input class="in" id="hmG" value="' + esc(x.gstNo) + '" autocapitalize="characters" maxlength="15"></div><div id="hmW"></div>' +
+    '<button class="btn" id="hmS" style="width:100%">Save</button>' + (isNew ? '' : '<div style="height:8px"></div><button class="btn alt" id="hmD" style="width:100%;color:var(--bad)">Delete</button>'), function () {
+      function chk() { var w = gstIssue($('hmG').value, x.city); $('hmW').innerHTML = w ? '<div class="warnbox">' + esc(w) + '</div>' : ''; }
+      $('hmG').oninput = chk; chk();
+      $('hmC').onclick = function () {
+        x.name = $('hmN').value; x.gstNo = $('hmG').value;
+        pickList('City', S().myCities.map(function (c) { return { v: c, t: c }; }).concat([{ v: '__o', t: 'Others…', sub: 'search all cities' }]), function (v) {
+          function done(c) { x.city = c; hotelMasterForm(x, isNew); }
+          if (v === '__o') citySearch('City', done); else done(v);
+        });
+      };
+      $('hmS').onclick = function () {
+        x.name = $('hmN').value.trim(); x.gstNo = $('hmG').value.trim().toUpperCase();
+        if (!x.name) { toast('Enter the hotel name'); return; }
+        var w = gstIssue(x.gstNo, x.city); if (w && !confirm(w + '. Save anyway?')) return;
+        var L = S().hotels, o = { id: x.id, name: x.name, city: x.city || '', gstNo: x.gstNo }, i = L.findIndex(function (z) { return z.id === x.id; });
+        if (i > -1) L[i] = o; else L.push(o);
+        save(); closeSheet(); render(); toast('Hotel saved');
+      };
+      if ($('hmD')) $('hmD').onclick = function () { if (!confirm('Delete ' + x.name + ' from the hotel list?')) return; S().hotels = S().hotels.filter(function (z) { return z.id !== x.id; }); save(); closeSheet(); render(); };
+    });
+}
+function pasteHotels() {
+  sheet('Paste hotel list', '<div class="muted f">One hotel per line: <b>Name, City, GST no.</b> Copy three columns from Excel and paste. City must be a portal city (e.g. WANAKBORI). Existing names are updated.</div>' +
+    '<textarea class="in" id="ph" style="min-height:170px" placeholder="Hotel Maroon&#9;WANAKBORI&#9;24AAAAA0000A1Z5"></textarea><div style="height:10px"></div><button class="btn" id="phs" style="width:100%">Add all</button>', function () {
+    $('phs').onclick = function () {
+      var add = 0, upd = 0, warn = [];
+      $('ph').value.split(/\n/).forEach(function (l) {
+        var p = (l.indexOf('\t') > -1 ? l.split('\t') : l.split(',')).map(function (s) { return s.trim(); }); if (!p[0]) return;
+        var city = (p[1] || '').toUpperCase(); if (city && !CITY_CODE[city]) { warn.push(city); city = ''; }
+        var g = (p[2] || '').toUpperCase(), ex = S().hotels.find(function (z) { return z.name.toLowerCase() === p[0].toLowerCase(); });
+        if (ex) { if (city) ex.city = city; if (g) ex.gstNo = g; upd++; } else { S().hotels.push({ id: 'hm' + Date.now() + '_' + add, name: p[0], city: city, gstNo: g }); add++; }
+      });
+      save(); closeSheet(); render(); toast(add + ' added, ' + upd + ' updated' + (warn.length ? '. Cities not found: ' + warn.slice(0, 3).join(', ') : ''));
+    };
+  });
+}
+
 var HK = ['from', 'to', 'hotel', 'invNo', 'invDate', 'total', 'cgst', 'sgst', 'amount', 'gstNo', 'remarks'];
 function hotelGst(x) { return (+x.cgst || 0) + (+x.sgst || 0); }
 function r2(v) { return Math.round((+v || 0) * 100) / 100; }
@@ -839,6 +916,7 @@ function hotelIssues(x) {
   if (!(+x.amount > 0)) p.push('amount without GST');
   if ((+x.cgst || 0) !== (+x.sgst || 0)) p.push('CGST and SGST differ (check the bill)');
   if (hotelGst(x) > 0 && !x.gstNo) p.push('hotel GST no.');
+  var gi = gstIssue(x.gstNo, x.city); if (gi) p.push(gi);
   return p;
 }
 function hotelForm(x, fromDate, isNew) {
@@ -849,8 +927,14 @@ function hotelForm(x, fromDate, isNew) {
   var dec = 'inputmode="decimal" placeholder="0.00"';
   sheet(isNew ? 'Hotel stay' : 'Edit hotel stay',
     '<div class="g2">' + f('from', 'Check-in', 'type="date"') + f('to', 'Check-out', 'type="date"') + '</div>' +
+    (function () {
+      var cur = S().hotels.find(function (z) { return z.name.toLowerCase() === String(x.hotel || '').toLowerCase(); });
+      return '<div class="f"><label for="h_pick">Hotel</label><select class="in" id="h_pick">' + (cur ? '' : '<option value="" selected>' + (x.hotel ? 'Typed below: ' + esc(x.hotel) : 'Choose a saved hotel…') + '</option>') +
+        hotelsSorted(x.city).map(function (z) { return '<option value="' + z.id + '"' + (cur && cur.id === z.id ? ' selected' : '') + '>' + esc(z.name) + (z.city ? ' · ' + esc(z.city) : '') + '</option>'; }).join('') +
+        '<option value="__new">Other / new hotel…</option></select></div>';
+    })() +
     '<div class="f"><span class="lbl">City</span><button class="in" id="h_cityb" style="text-align:left">' + esc(x.city || 'Choose…') + '</button></div>' +
-    f('hotel', 'Hotel name') + '<div class="g2">' + f('invNo', 'Invoice no. (from the bill)') + f('invDate', 'Invoice date', 'type="date"') + '</div>' +
+    f('hotel', 'Hotel name') + '<div id="h_last"></div><div class="g2">' + f('invNo', 'Invoice no. (from the bill)') + f('invDate', 'Invoice date', 'type="date"') + '</div>' +
     f('total', 'Bill total incl. GST (₹)', dec) +
     '<div class="g2">' + f('cgst', 'CGST (₹)', dec) + f('sgst', 'SGST (₹)', dec) + '</div>' +
     '<button class="lnk" id="h_same" style="margin:-6px 0 8px">SGST same as CGST</button>' +
@@ -873,6 +957,17 @@ function hotelForm(x, fromDate, isNew) {
       }
       ['h_total', 'h_cgst', 'h_sgst', 'h_invNo', 'h_hotel', 'h_gstNo', 'h_from', 'h_to', 'h_invDate'].forEach(function (id) { $(id).oninput = function () { calc(); }; });
       $('h_amount').oninput = function () { calc('amount'); };
+      function lastHint() {
+        var ls = lastStay($('h_hotel').value, x.id);
+        $('h_last').innerHTML = ls ? '<div class="muted" style="margin:-8px 0 12px 2px">Last stay ' + dmy(ls.from) + ': amount ₹' + money(ls.amount) + ', bill ₹' + money(hotelTotal(ls)) + '</div>' : '';
+      }
+      $('h_pick').onchange = function () {
+        var v = this.value;
+        if (v === '__new') { $('h_hotel').value = ''; $('h_gstNo').value = ''; $('h_hotel').focus(); }
+        else { var z = S().hotels.find(function (q) { return q.id === v; }); if (z) { $('h_hotel').value = z.name; $('h_gstNo').value = z.gstNo || ''; if (z.city) { x.city = z.city; $('h_cityb').textContent = z.city; } } }
+        lastHint(); calc();
+      };
+      $('h_hotel').addEventListener('input', lastHint); lastHint();
       $('h_same').onclick = function () { $('h_sgst').value = $('h_cgst').value; calc(); };
       calc('init');
       $('h_cityb').onclick = function () {
@@ -892,6 +987,9 @@ function hotelForm(x, fromDate, isNew) {
         delete x.gst;
         var i = fn.hotels.findIndex(function (z) { return z.id === x.id; });
         if (i > -1) fn.hotels[i] = x; else fn.hotels.push(x);
+        var hm = S().hotels.find(function (z) { return z.name.toLowerCase() === x.hotel.toLowerCase(); });
+        if (x.hotel && !hm && confirm('Save ' + x.hotel + (x.city ? ' (' + x.city + ')' : '') + ' to your hotel list for next time?')) S().hotels.push({ id: 'hm' + Date.now(), name: x.hotel, city: x.city, gstNo: (x.gstNo || '').toUpperCase() });
+        else if (hm && x.gstNo && hm.gstNo !== x.gstNo.toUpperCase() && confirm('Update the GST no. of ' + hm.name + ' in your hotel list to ' + x.gstNo.toUpperCase() + '?')) hm.gstNo = x.gstNo.toUpperCase();
         save(); closeSheet(); render(); toast('Hotel stay saved');
       };
       if ($('h_del')) $('h_del').onclick = function () { if (!confirm('Delete this hotel stay?')) return; fn.hotels = fn.hotels.filter(function (z) { return z.id !== x.id; }); save(); closeSheet(); render(); };
@@ -1243,6 +1341,7 @@ document.addEventListener('click', function (e) {
   if (ds.hotel) { var fh = getFn(view.id, true); hotelForm(fh.hotels.find(function (x) { return x.id === ds.hotel; })); return; }
   if (ds.defmode) { S().defMode = ds.defmode; save(); render(); return; }
   if (ds.delcity) { if (confirm('Remove ' + ds.delcity + ' from My cities?')) { S().myCities = S().myCities.filter(function (c) { return c !== ds.delcity; }); save(); render(); } return; }
+  if (ds.edithotel) { hotelMasterForm(S().hotels.find(function (x) { return x.id === ds.edithotel; })); return; }
   if (ds.editdist) { distForm(S().distributors.find(function (x) { return x.id === ds.editdist; })); return; }
   if (ds.pick === 'place') { pickList('Place of visit', PORTAL.places.map(function (p) { return { v: p[1], t: p[1] }; }), function (v) { var d = curDay(true); d.place = v; if (purposesFor(v).every(function (p) { return p[1] !== d.purpose; })) d.purpose = ''; refreshRemark(d); save(); render(); }); return; }
   if (ds.pick === 'city') { citySearch('City', function (c) { var d = curDay(true); d.city = c; d.cityAuto = false; refreshRemark(d); save(); render(); }); return; }
@@ -1279,6 +1378,8 @@ document.addEventListener('click', function (e) {
   else if (a === 'receipts') shareReceipts();
   else if (a === 'newdist') { distReturn = null; distForm(null); }
   else if (a === 'pastedist') pasteDist();
+  else if (a === 'newhotel') hotelMasterForm(null);
+  else if (a === 'pastehotels') pasteHotels();
   else if (a === 'backup') { shareFile(new Blob([JSON.stringify(DB)], { type: 'application/json' }), 'TES_backup_' + today() + '.json').then(function () { toast('Backup ready'); }); }
   else if (a === 'delfn') { if (confirm('Delete all entries for ' + fnInfo(view.id).label + '?')) { delete DB.fns[view.id]; save(); go({ name: 'home' }); } }
 });
