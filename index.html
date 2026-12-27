@@ -222,6 +222,9 @@ function load() {
   for (var k in DEF_SETTINGS) if (DB.settings[k] === undefined) DB.settings[k] = JSON.parse(JSON.stringify(DEF_SETTINGS[k]));
   KMC = null;
   if (DB.kmv !== 2) migrateKm();
+  var gm = 0;
+  Object.keys(DB.fns).forEach(function (id) { (DB.fns[id].hotels || []).forEach(function (h) { if (h.gst !== undefined && h.cgst === undefined) { var g = +h.gst || 0; h.cgst = String(r2(g / 2)); h.sgst = String(r2(g - r2(g / 2))); delete h.gst; gm++; } }); });
+  if (gm) save();
 }
 function migrateKm() { // old opening/closing entries -> travelled km (+ edited opening where the chain differs)
   var list = [];
@@ -468,7 +471,7 @@ function fnHTML() {
     '<button class="btn ' + (tesOk ? '' : 'alt') + '" data-act="dltes">TES Excel<small>' + (tesOk ? s.ok + '/' + s.ti + ' complete' : 'After TI approval') + '</small></button></div></div>';
   return h;
 }
-function hotelTotal(x) { return (+x.amount || 0) + (+x.gst || 0); }
+function hotelTotal(x) { return (+x.amount || 0) + (+x.cgst || 0) + (+x.sgst || 0); }
 function hotelDays(x) { if (!x.from || !x.to) return 0; return Math.round((parse(x.to) - parse(x.from)) / 864e5); }
 
 function openingCard(fn) {
@@ -567,7 +570,7 @@ function dayHTML() {
       '<div><label>Other amount (₹)</label><input class="in" inputmode="decimal" data-k="other" value="' + esc(d.other) + '" placeholder="0"></div></div>';
     if (d.mode === 'Own Car') h += '<div class="f"><label>Particulars / ticket no.</label><input class="in" data-k="ticket" value="' + esc(d.ticket) + '" placeholder="e.g. toll receipt no."></div>';
     h += '<div class="f toggle"><span>Canteen facility available</span><button class="sw' + (d.canteen === 'Yes' ? ' on' : '') + '" data-act="canteen" aria-label="Canteen"></button></div>';
-    h += '<div class="f"><label>Expense remark</label><input class="in" data-k="expRemark" value="' + esc(d.expRemark) + '"></div>';
+    h += '<div class="f"><label>Expense remark</label><input class="in" data-k="expRemark" value="' + esc(d.expRemark) + '" placeholder="Blank = same as TI remark"></div>';
     var iss = expIssues(d, view.date);
     h += iss.length ? '<div class="warnbox" id="issues">Still needed for TES: ' + iss.join(', ') + '</div>' : '<div class="okbox" id="issues">Expense details complete ✓</div>';
     h += '</div>';
@@ -652,7 +655,7 @@ function summaryHTML() {
       '<td class="nw">' + esc(d.from || '') + '–' + esc(d.to || '') + '</td><td>' + esc(d.mode || '') + '<br>' + esc(d.city || '') + '</td>' +
       '<td class="n">' + (km ? num(km) : '') + '</td><td class="n">' + (d.fare ? money(d.fare) : '') + '</td><td class="n">' + (d.toll ? money(d.toll) : '') + '</td><td class="n">' + (d.other ? money(d.other) : '') + '</td></tr>';
   });
-  var hot = 0, hrows = fn.hotels.map(function (x) { hot += hotelTotal(x); return '<tr><td class="nw">' + dmy(x.from).slice(0, 5) + ' to ' + (x.to ? dmy(x.to).slice(0, 5) : '') + '</td><td>' + esc(x.hotel) + ', ' + esc(x.city) + '</td><td>' + esc(x.invNo) + '</td><td class="n">' + money(x.amount) + '</td><td class="n">' + money(x.gst) + '</td><td class="n">' + money(hotelTotal(x)) + '</td></tr>'; }).join('');
+  var hot = 0, hrows = fn.hotels.map(function (x) { hot += hotelTotal(x); return '<tr><td class="nw">' + dmy(x.from).slice(0, 5) + ' to ' + (x.to ? dmy(x.to).slice(0, 5) : '') + '</td><td>' + esc(x.hotel) + ', ' + esc(x.city) + '</td><td>' + esc(x.invNo) + '</td><td class="n">' + money(x.amount) + '</td><td class="n">' + money(hotelGst(x)) + '</td><td class="n">' + money(hotelTotal(x)) + '</td></tr>'; }).join('');
   var carFare = tot.km * rate;
   var h = '<div class="bar"><button class="ib" data-back-fn="1" aria-label="Back">‹</button><h1>Summary<span class="sub">' + inf.label + '</span></h1>' +
     '<button class="ib" data-act="print" aria-label="Print or save PDF">⎙</button></div><div class="wrap">';
@@ -822,23 +825,56 @@ function pasteDist() {
     };
   });
 }
-var HK = ['from', 'to', 'hotel', 'invNo', 'invDate', 'amount', 'gst', 'gstNo', 'remarks'];
+var HK = ['from', 'to', 'hotel', 'invNo', 'invDate', 'total', 'cgst', 'sgst', 'amount', 'gstNo', 'remarks'];
+function hotelGst(x) { return (+x.cgst || 0) + (+x.sgst || 0); }
+function r2(v) { return Math.round((+v || 0) * 100) / 100; }
+function hotelIssues(x) {
+  var p = [];
+  if (!x.from || !x.to || x.to <= x.from) p.push('check-out must be after check-in');
+  if (!x.city) p.push('city');
+  if (!x.hotel) p.push('hotel name');
+  if (!x.invNo) p.push('invoice no.');
+  else if (/^\d{1,2}[-\/.]\d{1,2}[-\/.]\d{2,4}$/.test(x.invNo) || /^\d{4}-\d{2}-\d{2}$/.test(x.invNo)) p.push('invoice no. looks like a date');
+  if (!x.invDate) p.push('invoice date');
+  if (!(+x.amount > 0)) p.push('amount without GST');
+  if ((+x.cgst || 0) !== (+x.sgst || 0)) p.push('CGST and SGST differ (check the bill)');
+  if (hotelGst(x) > 0 && !x.gstNo) p.push('hotel GST no.');
+  return p;
+}
 function hotelForm(x, fromDate, isNew) {
   var fn = getFn(view.id, true);
   if (isNew === undefined) isNew = !x;
-  x = x || { id: 'h' + Date.now(), from: fromDate, to: addDays(fromDate, 1), city: (curDay(false).city || ''), hotel: '', invNo: '', invDate: addDays(fromDate, 1), amount: '', gstNo: '', gst: '', remarks: '' };
-  var f = function (k, lbl, attrs) { return '<div class="f"><label>' + lbl + '</label><input class="in" id="h_' + k + '" value="' + esc(x[k]) + '" ' + (attrs || '') + '></div>'; };
+  x = x || { id: 'h' + Date.now(), from: fromDate, to: addDays(fromDate, 1), city: (curDay(false).city || ''), hotel: '', invNo: '', invDate: addDays(fromDate, 1), total: '', cgst: '', sgst: '', amount: '', gstNo: '', remarks: '' };
+  var f = function (k, lbl, attrs) { return '<div class="f"><label for="h_' + k + '">' + lbl + '</label><input class="in" id="h_' + k + '" value="' + esc(x[k] == null ? '' : x[k]) + '" ' + (attrs || '') + '></div>'; };
+  var dec = 'inputmode="decimal" placeholder="0.00"';
   sheet(isNew ? 'Hotel stay' : 'Edit hotel stay',
     '<div class="g2">' + f('from', 'Check-in', 'type="date"') + f('to', 'Check-out', 'type="date"') + '</div>' +
     '<div class="f"><span class="lbl">City</span><button class="in" id="h_cityb" style="text-align:left">' + esc(x.city || 'Choose…') + '</button></div>' +
-    f('hotel', 'Hotel name') + '<div class="g2">' + f('invNo', 'Invoice no.') + f('invDate', 'Invoice date', 'type="date"') + '</div>' +
-    '<div class="g2">' + f('amount', 'Amount without GST (₹)', 'inputmode="decimal"') + f('gst', 'Total GST (₹)', 'inputmode="decimal"') + '</div>' +
+    f('hotel', 'Hotel name') + '<div class="g2">' + f('invNo', 'Invoice no. (from the bill)') + f('invDate', 'Invoice date', 'type="date"') + '</div>' +
+    f('total', 'Bill total incl. GST (₹)', dec) +
+    '<div class="g2">' + f('cgst', 'CGST (₹)', dec) + f('sgst', 'SGST (₹)', dec) + '</div>' +
+    '<button class="lnk" id="h_same" style="margin:-6px 0 8px">SGST same as CGST</button>' +
+    f('amount', 'Amount without GST (₹)', dec + ' ') +
     '<div class="calc f" id="h_calc"></div>' + f('gstNo', 'Hotel GST no.', 'autocapitalize="characters"') + f('remarks', 'Remarks') +
+    '<div id="h_warn"></div>' +
     '<button class="btn" id="h_save" style="width:100%">Save hotel stay</button>' + (isNew ? '' : '<div style="height:8px"></div><button class="btn alt" id="h_del" style="width:100%;color:var(--bad)">Delete</button>'),
     function () {
-      function grab() { HK.forEach(function (k) { x[k] = $('h_' + k).value.trim(); }); }
-      function calc() { var g = parseFloat($('h_gst').value) || 0, a = parseFloat($('h_amount').value) || 0; $('h_calc').innerHTML = 'CGST ₹' + money(g / 2) + ' · SGST ₹' + money(g / 2) + ' · Total ₹' + money(a + g); }
-      $('h_gst').oninput = calc; $('h_amount').oninput = calc; calc();
+      var amountTyped = !!(x.amount && !x.total);
+      function grab() { HK.forEach(function (k) { x[k] = $('h_' + k).value.trim(); }); x.city = $('h_cityb').textContent === 'Choose…' ? '' : $('h_cityb').textContent; }
+      function calc(src) {
+        var t = num0($('h_total').value), c = num0($('h_cgst').value) || 0, s = num0($('h_sgst').value) || 0;
+        if (src === 'amount') amountTyped = true;
+        if (src !== 'amount' && t !== null && !amountTyped) $('h_amount').value = r2(t - c - s).toFixed(2);
+        var a = num0($('h_amount').value) || 0, tot = r2(a + c + s);
+        $('h_calc').innerHTML = 'Amount ₹' + money(a) + ' + CGST ₹' + money(c) + ' + SGST ₹' + money(s) + ' = <b>₹' + money(tot) + '</b>' +
+          (t !== null && Math.abs(tot - t) > 0.5 ? '<br><span style="color:var(--bad)">Does not match the bill total ₹' + money(t) + '</span>' : '');
+        grab(); var p = hotelIssues(x);
+        $('h_warn').innerHTML = p.length ? '<div class="warnbox">Check: ' + p.map(esc).join(', ') + '</div>' : '';
+      }
+      ['h_total', 'h_cgst', 'h_sgst', 'h_invNo', 'h_hotel', 'h_gstNo', 'h_from', 'h_to', 'h_invDate'].forEach(function (id) { $(id).oninput = function () { calc(); }; });
+      $('h_amount').oninput = function () { calc('amount'); };
+      $('h_same').onclick = function () { $('h_sgst').value = $('h_cgst').value; calc(); };
+      calc('init');
       $('h_cityb').onclick = function () {
         grab();
         pickList('Hotel city', S().myCities.map(function (c) { return { v: c, t: c }; }).concat([{ v: '__o', t: 'Others…', sub: 'search all cities' }]), function (v) {
@@ -850,6 +886,10 @@ function hotelForm(x, fromDate, isNew) {
         grab();
         if (!x.from || !x.to || x.to <= x.from) { toast('Check-out must be after check-in'); return; }
         if (!x.city) { toast('Choose the city'); return; }
+        if (!(+x.amount > 0)) { toast('Enter the bill total or the amount without GST'); return; }
+        var p = hotelIssues(x);
+        if (p.length && !confirm('Please check: ' + p.join(', ') + '.\n\nSave anyway?')) return;
+        delete x.gst;
         var i = fn.hotels.findIndex(function (z) { return z.id === x.id; });
         if (i > -1) fn.hotels[i] = x; else fn.hotels.push(x);
         save(); closeSheet(); render(); toast('Hotel stay saved');
@@ -906,6 +946,7 @@ function exportTES(force) {
   }
   var issues = [];
   inf.dates.forEach(function (dt) { var d = fn.days[dt]; if (isTiDay(d)) { var x = expIssues(d, dt); if (x.length) issues.push(dmy(dt).slice(0, 5) + ': ' + x.join(', ')); } });
+  fn.hotels.forEach(function (h) { var p = hotelIssues(h); if (p.length) issues.push('Hotel ' + (h.hotel || dmy(h.from).slice(0, 5)) + ': ' + p.join(', ')); });
   if (issues.length && !force) {
     sheet('Some days are incomplete', '<div class="warnbox">' + issues.map(esc).join('<br>') + '</div><div class="g2"><button class="btn alt" data-close="1">Fix first</button><button class="btn" id="anyway">Download anyway</button></div>',
       function () { $('anyway').onclick = function () { closeSheet(); exportTES(true); }; });
@@ -916,12 +957,11 @@ function exportTES(force) {
     var d = fn.days[dt]; if (!isTiDay(d)) return;
     var car = d.mode === 'Own Car';
     rows.push([dmy(dt), d.place, d.purpose || '', d.from || '', d.to || '', d.mode || '', d.city || '', CITY_CODE[d.city] || '',
-      car ? nz(kmAt(dt).open) : 0, car ? nz(kmAt(dt).close) : 0, car ? nz(d.personal) : 0, kmOf(d), d.canteen || 'No', nz(d.other), car ? 0 : nz(d.fare), nz(d.toll), d.ticket || '', d.expRemark || '']);
+      car ? nz(kmAt(dt).open) : 0, car ? nz(kmAt(dt).close) : 0, car ? nz(d.personal) : 0, kmOf(d), d.canteen || 'No', nz(d.other), car ? 0 : nz(d.fare), nz(d.toll), d.ticket || '', d.expRemark || d.remark || '']);
   });
   var hrows = [['From date', 'To date', 'No. of days', 'City', 'City code', 'Hotel name', 'Invoice no.', 'Invoice date', 'Amount without GST', 'GST no.', 'CGST', 'SGST', 'Remarks']];
   fn.hotels.slice().sort(function (a, b) { return a.from < b.from ? -1 : 1; }).forEach(function (x) {
-    var g = nz(x.gst);
-    hrows.push([dmy(x.from), x.to ? dmy(x.to) : '', hotelDays(x), x.city, CITY_CODE[x.city] || '', x.hotel, x.invNo, x.invDate ? dmy(x.invDate) : '', nz(x.amount), x.gstNo, Math.round(g / 2 * 100) / 100, Math.round(g / 2 * 100) / 100, x.remarks]);
+    hrows.push([dmy(x.from), x.to ? dmy(x.to) : '', hotelDays(x), x.city, CITY_CODE[x.city] || '', x.hotel, x.invNo, x.invDate ? dmy(x.invDate) : '', r2(x.amount), x.gstNo, r2(x.cgst), r2(x.sgst), x.remarks]);
   });
   var name = 'TES_' + inf.y + '-' + pad(inf.m) + '_F' + inf.h + '.xlsx';
   shareFile(wbBlob([{ name: 'TES', rows: rows, widths: [12, 24, 22, 9, 9, 11, 16, 10, 11, 11, 10, 10, 9, 11, 11, 9, 22, 26] },
