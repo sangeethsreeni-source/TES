@@ -222,7 +222,7 @@ var KEY = 'tesClaim.v1';
 
 /* ---------- storage ---------- */
 var DEF_SETTINGS = {
-  vehicle: '', rate: 13.85, approvedKm: 4950, defFrom: '09:30', defTo: '18:00', defMode: 'Own Car', hqCity: 'VADODARA',
+  vehicle: '', rate: 13.85, approvedKm: 4950, defFrom: '09:30', defTo: '18:00', defMode: 'Own Car', hqMode: 'Road-Taxi', hqCity: 'VADODARA',
   myCities: ['VADODARA', 'PADRA', 'DABHOI', 'VAGHODIA', 'BODELI', 'CHHOTAUDAIPUR', 'HALOL', 'GODHRA', 'LUNAWADA', 'DAHOD', 'JHALOD', 'DEOGAD-BARIA', 'ANAND', 'NADIAD', 'RAJPIPLA', 'HAZIRA', 'SURAT'],
   distributors: [], salesGroup: 'VADODARA LPG SA', salesGroupId: '337', roCity: 'SURAT', roCust: '', roCustCode: '', hotels: []
 };
@@ -299,6 +299,20 @@ function getFn(id, create) {
 function dayOf(fn, date) { return fn.days[date]; }
 function isTiDay(d) { return d && (d.type === 'hq' || d.type === 'field' || d.type === 'ro') && d.place; }
 function num0(v) { if (v === '' || v == null) return null; var n = parseFloat(v); return isNaN(n) ? null : n; }
+/* SA HQ days: Road-Taxi by default, no mileage. ownKm = personal km on own car: moves the odometer only, never exported */
+function isHQ(d) { return !!d && isTiDay(d) && d.place === 'SA HQ'; }
+function ownKmOf(d) { return isHQ(d) && d.mode !== 'Own Car' ? Math.max(0, num0(d.ownKm) || 0) : 0; }
+function defaultMode(place) { return place === 'SA HQ' ? (S().hqMode || 'Road-Taxi') : S().defMode; }
+function placeChanged(d, was) { // swap the default mode when a day becomes, or stops being, an SA HQ day
+  if ((was === 'SA HQ') === (d.place === 'SA HQ')) return;
+  if (!d.mode || (d.mode === defaultMode(was) && num0(d.travelled) === null && !num0(d.fare))) d.mode = defaultMode(d.place);
+}
+function modeChanged(d, was) { // keep km already typed on an SA HQ day
+  if (d.place !== 'SA HQ') return;
+  if (was === 'Own Car' && d.mode !== 'Own Car') { if (num0(d.travelled) !== null) d.ownKm = d.travelled; d.travelled = ''; d.personal = ''; }
+  else if (was !== 'Own Car' && d.mode === 'Own Car' && num0(d.ownKm) !== null) { d.travelled = d.ownKm; d.personal = d.ownKm; d.ownKm = ''; }
+}
+function hqToChange(fn) { return fnInfo(fn.id).dates.filter(function (dt) { var d = fn.days[dt]; return isHQ(d) && d.mode === 'Own Car' && kmOf(d) === 0; }); }
 function kmOf(d) {
   if (!d || d.mode !== 'Own Car') return 0;
   var t = num0(d.travelled), p = num0(d.personal) || 0;
@@ -314,13 +328,13 @@ function kmChain() {
     out['fn:' + id] = { carried: run, from: runFrom };
     fnInfo(id).dates.forEach(function (dt) {
       var d = fn.days[dt];
-      if (!isTiDay(d) || d.mode !== 'Own Car') return;
+      if (!isTiDay(d) || (d.mode !== 'Own Car' && !ownKmOf(d))) return;
       var open = null, src = '';
       if (num0(d.openOverride) !== null) { open = num0(d.openOverride); src = 'edited'; }
       else if (first && num0(fn.startKm) !== null) { open = num0(fn.startKm); src = 'start'; }
       else if (run !== null) { open = run; src = 'chain'; }
       first = false;
-      var t = num0(d.travelled), close = (open !== null && t !== null) ? open + t : null;
+      var t = d.mode === 'Own Car' ? num0(d.travelled) : ownKmOf(d), close = (open !== null && t !== null) ? open + t : null;
       out[dt] = { open: open, close: close, src: src };
       if (close !== null) { run = close; runFrom = id; } else if (open !== null) { run = open; runFrom = id; }
     });
@@ -448,6 +462,8 @@ function fnHTML() {
   if (fn.sentBack) h += '<button class="btn alt" data-act="unsendback">TI corrected – mark as resubmitted</button>';
   else if (nxt) h += '<button class="btn alt" data-setstatus="' + nxt + '">Mark as: ' + STATUS[nxt] + '</button>';
   h += '</div>' + openingCard(fn);
+  var hc = hqToChange(fn);
+  if (hc.length && fn.status < 5) h += '<div class="card"><b>' + hc.length + ' SA HQ day(s) are Own Car with 0 km claimed</b><div class="muted" style="margin:4px 0 10px">The portal refuses these in Calculate. Change them to ' + esc(defaultMode('SA HQ')) + '; their km stay as personal km, so the odometer does not change.</div><button class="btn alt" data-act="hqchange">Change SA HQ days</button></div>';
   // days
   h += '<div class="legend"><span><i class="dot ti"></i>TI only</span><span><i class="dot ok"></i>Complete</span><span><i class="dot lv"></i>Leave</span><span><i class="dot"></i>Not entered</span></div>';
   h += '<div class="days">';
@@ -460,6 +476,7 @@ function fnHTML() {
       line1 = esc(d.remark || d.place || '');
       var bits = [d.place === 'SA HQ' ? 'SA HQ' : d.place, d.city, d.mode];
       if (d.mode === 'Own Car' && kmOf(d)) bits.push(num(kmOf(d)) + ' km');
+      if (ownKmOf(d)) bits.push('personal ' + num(ownKmOf(d)) + ' km');
       line2 = esc(bits.filter(Boolean).join(' · '));
     }
     var hot = fn.hotels.filter(function (x) { return x.from === dt; }).length;
@@ -576,7 +593,9 @@ function dayHTML() {
         '<div class="calc f" id="kmcalc"></div>';
     } else if (d.mode) {
       h += '<div class="g2 f"><div><label>Invoice fare (₹)</label><input class="in" inputmode="decimal" data-k="fare" value="' + esc(d.fare) + '" placeholder="0"></div>' +
-        '<div><label>Ticket / particulars</label><input class="in" data-k="ticket" value="' + esc(d.ticket) + '"></div></div>';
+        '<div><label>Ticket / particulars</label><input class="in" data-k="ticket" value="' + esc(d.ticket) + '"></div></div>' +
+        '<div class="muted f" id="farenote"></div>';
+      if (d.place === 'SA HQ') h += '<div class="f"><label for="kmO">Personal km, own car (optional)</label><input class="in" id="kmO" inputmode="decimal" data-k="ownKm" value="' + esc(d.ownKm) + '" placeholder="e.g. 25"></div><div class="calc f" id="kmown" style="font-weight:500"></div>';
     }
     h += '<div class="g2 f"><div><label>Toll (₹)</label><input class="in" inputmode="decimal" data-k="toll" value="' + esc(d.toll) + '" placeholder="0"></div>' +
       '<div><label>Other amount (₹)</label><input class="in" inputmode="decimal" data-k="other" value="' + esc(d.other) + '" placeholder="0"></div></div>';
@@ -629,15 +648,16 @@ function tiCustomer(d) {
 }
 function refreshRemark(d) { if (!d.remarkEdited) d.remark = autoRemark(d); }
 function setType(t) {
-  var d = curDay(true), s = S(), first = !d.type;
+  var d = curDay(true), s = S(), first = !d.type, wasPlace = d.place;
   d.type = t;
   if (t === 'hq' && (first || !d.place)) { d.place = 'SA HQ'; d.purpose = 'Others'; }
+  else if (t === 'hq' && d.place === 'Retail Outlet/Distributor') { d.place = 'SA HQ'; d.purpose = 'Others'; d.city = s.hqCity; d.cityAuto = false; }
   if (t === 'field' && (first || d.place === 'SA HQ' || d.place === 'Regional Office')) { d.place = 'Retail Outlet/Distributor'; d.purpose = 'Inspection'; }
   if (t === 'ro') { d.place = 'Regional Office'; d.purpose = 'Others'; d.city = s.roCity || 'SURAT'; d.cityAuto = false; d.canteen = 'Yes'; d.dists = []; d.tiCust = ''; if (!d.remarkEdited) d.remark = 'RO Visit'; }
   if (t === 'hq' && d.place === 'Regional Office') { d.place = 'SA HQ'; d.purpose = 'Others'; d.city = s.hqCity; d.canteen = 'No'; }
   if (t !== 'leave') {
     if (!d.from) d.from = s.defFrom; if (!d.to) d.to = s.defTo;
-    if (!d.mode) d.mode = s.defMode;
+    if (!d.mode) d.mode = defaultMode(d.place); else placeChanged(d, wasPlace);
     if (t === 'hq' && !d.city) d.city = s.hqCity;
     if (!d.canteen) d.canteen = 'No';
     refreshRemark(d);
@@ -651,7 +671,15 @@ function updateCalc() {
     var op = c.open === null ? '<span style="color:var(--bad)">not available</span>' : num(c.open) + (c.src === 'edited' ? ' (edited)' : '');
     el.innerHTML = 'Opening ' + op + ' → Closing <b>' + (c.close === null ? '–' : num(c.close)) + '</b> <button class="lnk" data-act="editopen" style="padding:0 4px">Edit opening</button><br>' +
       ((num0(d.personal) || 0) > (t || 0) && t !== null ? '<span style="color:var(--bad)">Personal km is more than travelled km</span>' :
-      'Km claimed: <b>' + num(km) + '</b> · approx ₹' + money(km * (S().rate || 0)) + ' at ₹' + S().rate + '/km');
+      'Km claimed: <b>' + num(km) + '</b> · approx ₹' + money(km * (S().rate || 0)) + ' at ₹' + S().rate + '/km' + (t !== null && km === 0 ? '<br><span style="color:var(--bad)">The portal refuses an Own Car day with 0 km claimed.</span>' : ''));
+  }
+  var fnote = $('farenote');
+  if (fnote) fnote.textContent = isHQ(d) ? 'No fare needed on SA HQ days.' : num0(d.fare) ? '' : 'Fare pending. It can be added later.';
+  var eo = $('kmown');
+  if (eo) {
+    var o2 = kmAt(view.date), k2 = ownKmOf(d);
+    eo.innerHTML = !k2 ? 'No mileage on this day.' : (o2.open === null ? 'Opening km not set. ' : 'Odometer ' + num(o2.open) + ' → <b>' + num(o2.close) + '</b>. ') +
+      '<button class="lnk" data-act="editopen" style="padding:0 4px">Edit opening</button><br><span class="muted">Kept in the app only. Not claimed and not sent to the portal.</span>';
   }
   var is = $('issues');
   if (is) { var x = expIssues(d, view.date); is.className = x.length ? 'warnbox' : 'okbox'; is.textContent = x.length ? 'Still needed for TES: ' + x.join(', ') : 'Expense details complete ✓'; }
@@ -698,6 +726,7 @@ function settingsHTML() {
     '<div class="g2 f"><div><label>From time</label><input class="in" type="time" data-s="defFrom" value="' + esc(s.defFrom) + '"></div>' +
     '<div><label>To time</label><input class="in" type="time" data-s="defTo" value="' + esc(s.defTo) + '"></div></div>' +
     '<div class="f"><span class="lbl">Travel mode</span><div class="chips">' + PORTAL.travelModes.map(function (m) { return '<button class="chip' + (s.defMode === m ? ' on' : '') + '" data-defmode="' + m + '">' + m + '</button>'; }).join('') + '</div></div>' +
+    '<div class="f"><span class="lbl">Travel mode on SA HQ days (no mileage)</span><div class="chips">' + PORTAL.travelModes.map(function (m) { return '<button class="chip' + (s.hqMode === m ? ' on' : '') + '" data-hqmode="' + m + '">' + m + '</button>'; }).join('') + '</div></div>' +
     '<div class="f"><span class="lbl">HQ city</span><button class="in" style="text-align:left" data-pick="hqcity">' + esc(s.hqCity) + '</button></div></div>';
   h += '<div class="sec"><h3>RO visit</h3><div class="muted f">Used by the RO visit day type (Regional Office · Others · RO Visit · canteen available).</div>' +
     '<div class="f"><span class="lbl">City</span><button class="in" style="text-align:left" data-pick="rocity">' + esc(s.roCity || 'SURAT') + '</button></div>' +
@@ -722,7 +751,7 @@ function settingsHTML() {
     '<div class="row"><button class="chip add" data-act="newhotel">+ Add hotel</button><button class="chip add" data-act="pastehotels">Paste a list</button></div></div>';
   h += '<div class="sec"><h3>Backup</h3><div class="muted f">Keep a backup in OneDrive or Files. Safari can clear website data if the app isn\'t used for a while; adding it to the Home Screen helps prevent that.</div>' +
     '<div class="g2"><button class="btn alt" data-act="backup">Save backup</button><label class="btn alt" style="text-align:center">Restore<input type="file" accept=".json,application/json" id="restoreIn" hidden></label></div></div>';
-  h += '<div class="muted" style="text-align:center;margin:10px 0 20px">Portal lists from Aarohan TES, scanned 03-10-2026</div></div>';
+  h += '<div class="muted" style="text-align:center;margin:10px 0 20px">Portal lists from Aarohan TES, scanned 03-10-2026 · App version 7</div></div>';
   return h;
 }
 
@@ -1046,26 +1075,27 @@ function exportTES(force) {
     return;
   }
   var issues = [];
-  inf.dates.forEach(function (dt) { var d = fn.days[dt]; if (isTiDay(d)) { var x = expIssues(d, dt); if (x.length) issues.push(dmy(dt).slice(0, 5) + ': ' + x.join(', ')); } });
+  inf.dates.forEach(function (dt) { var d = fn.days[dt]; if (isTiDay(d)) { var x = expIssues(d, dt); if (d.mode === 'Own Car' && num0(d.travelled) !== null && kmOf(d) === 0) x = x.concat('Own Car with 0 km claimed (the portal refuses this)'); if (x.length) issues.push(dmy(dt).slice(0, 5) + ': ' + x.join(', ')); } });
   fn.hotels.forEach(function (h) { var p = hotelIssues(h); if (p.length) issues.push('Hotel ' + (h.hotel || dmy(h.from).slice(0, 5)) + ': ' + p.join(', ')); });
   if (issues.length && !force) {
     sheet('Some days are incomplete', '<div class="warnbox">' + issues.map(esc).join('<br>') + '</div><div class="g2"><button class="btn alt" data-close="1">Fix first</button><button class="btn" id="anyway">Download anyway</button></div>',
       function () { $('anyway').onclick = function () { closeSheet(); exportTES(true); }; });
     return;
   }
-  var rows = [['Date', 'Place of Visit', 'Purpose of Visit', 'From time', 'To time', 'Travel Mode', 'City', 'City code', 'Opening km', 'Closing km', 'Personal km', 'Km claimed (est.)', 'Canteen', 'Other amount', 'Invoice fare', 'Toll', 'Particulars / Ticket no.', 'Expense remark']];
+  var rows = [['Date', 'Place of Visit', 'Purpose of Visit', 'From time', 'To time', 'Travel Mode', 'City', 'City code', 'Opening km', 'Closing km', 'Personal km', 'Km claimed (est.)', 'Canteen', 'Other amount', 'Invoice fare', 'Toll', 'Particulars / Ticket no.', 'Expense remark', 'Place ID', 'Purpose ID', 'Sales Group', 'Sales Group ID', 'Customer', 'Customer ID']];
   inf.dates.forEach(function (dt) {
     var d = fn.days[dt]; if (!isTiDay(d)) return;
-    var car = d.mode === 'Own Car';
+    var car = d.mode === 'Own Car', tc = tiCustomer(d), hasC = !!(tc && tc.custCode);
     rows.push([dmy(dt), d.place, d.purpose || '', d.from || '', d.to || '', d.mode || '', d.city || '', CITY_CODE[d.city] || '',
-      car ? nz(kmAt(dt).open) : 0, car ? nz(kmAt(dt).close) : 0, car ? nz(d.personal) : 0, kmOf(d), d.canteen || 'No', nz(d.other), car ? 0 : nz(d.fare), nz(d.toll), d.ticket || '', d.expRemark || d.remark || '']);
+      car ? nz(kmAt(dt).open) : 0, car ? nz(kmAt(dt).close) : 0, car ? nz(d.personal) : 0, kmOf(d), d.canteen || 'No', nz(d.other), car ? 0 : nz(d.fare), nz(d.toll), d.ticket || '', d.expRemark || d.remark || '',
+      placeId(d.place), purposeId(d.place, d.purpose), hasC ? S().salesGroup : '', hasC ? S().salesGroupId : '', hasC ? tc.cust : '', hasC ? tc.custCode : '']);
   });
   var hrows = [['From date', 'To date', 'No. of days', 'City', 'City code', 'Hotel name', 'Invoice no.', 'Invoice date', 'Amount without GST', 'GST no.', 'CGST', 'SGST', 'Remarks']];
   fn.hotels.slice().sort(function (a, b) { return a.from < b.from ? -1 : 1; }).forEach(function (x) {
     hrows.push([dmy(x.from), x.to ? dmy(x.to) : '', hotelDays(x), x.city, CITY_CODE[x.city] || '', x.hotel, x.invNo, x.invDate ? dmy(x.invDate) : '', r2(x.amount), x.gstNo, r2(x.cgst), r2(x.sgst), x.remarks]);
   });
   var name = 'TES_' + inf.y + '-' + pad(inf.m) + '_F' + inf.h + '.xlsx';
-  shareFile(wbBlob([{ name: 'TES', rows: rows, widths: [12, 24, 22, 9, 9, 11, 16, 10, 11, 11, 10, 10, 9, 11, 11, 9, 22, 26] },
+  shareFile(wbBlob([{ name: 'TES', rows: rows, widths: [12, 24, 22, 9, 9, 11, 16, 10, 11, 11, 10, 10, 9, 11, 11, 9, 22, 26, 9, 10, 18, 13, 30, 13] },
     { name: 'Hotel', rows: hrows, widths: [12, 12, 9, 16, 10, 24, 14, 12, 14, 18, 10, 10, 22] }]), name).then(function () {
     if (fn.status < 4) { fn.status = 4; save(); render(); }
   });
@@ -1157,7 +1187,7 @@ function importPreview(items, status) {
           if (!d.city && ds.town) { d.city = ds.town; d.cityAuto = true; }
         } else if (d.type !== 'field') { d.dists = []; d.tiCust = ''; }
         if (wasEmpty || !d.from) {
-          var s = S(); d.from = d.from || s.defFrom; d.to = d.to || s.defTo; d.mode = d.mode || s.defMode; d.canteen = d.canteen || 'No';
+          var s = S(); d.from = d.from || s.defFrom; d.to = d.to || s.defTo; d.mode = d.mode || defaultMode(d.place); d.canteen = d.canteen || 'No';
           if (d.type === 'hq' && !d.city) d.city = s.hqCity;
           if (d.type === 'ro') { if (!d.city) d.city = s.roCity || 'SURAT'; d.canteen = 'Yes'; }
         }
@@ -1302,9 +1332,9 @@ function bind() {
 document.addEventListener('change', function (e) {
   var t = e.target, k = t.dataset && t.dataset.sel; if (!k || view.name !== 'day') return;
   var d = curDay(true), v = t.value;
-  if (k === 'place') { d.place = v; if (purposesFor(v).every(function (p) { return p[1] !== d.purpose; })) d.purpose = ''; refreshRemark(d); }
+  if (k === 'place') { var wp = d.place; d.place = v; placeChanged(d, wp); if (purposesFor(v).every(function (p) { return p[1] !== d.purpose; })) d.purpose = ''; refreshRemark(d); }
   else if (k === 'purpose') { d.purpose = v; refreshRemark(d); }
-  else if (k === 'mode') { d.mode = v; }
+  else if (k === 'mode') { var wm = d.mode; d.mode = v; modeChanged(d, wm); }
   else if (k === 'city') {
     if (v === '__o') { citySearch('City', function (c) { d.city = c; d.cityAuto = false; refreshRemark(d); save(); render(); }); render(); return; }
     d.city = v; d.cityAuto = false; refreshRemark(d);
@@ -1338,15 +1368,16 @@ document.addEventListener('click', function (e) {
   if (ds.setstatus) { var fn = getFn(view.id, true); fn.status = +ds.setstatus; save(); render(); toast(STATUS[fn.status]); return; }
   if (ds.type) { setType(ds.type); return; }
   if (ds.purpose) { var d = curDay(true); d.purpose = ds.purpose; refreshRemark(d); save(); render(); return; }
-  if (ds.mode) { var d2 = curDay(true); d2.mode = ds.mode; save(); render(); return; }
+  if (ds.mode) { var d2 = curDay(true), w2 = d2.mode; d2.mode = ds.mode; modeChanged(d2, w2); save(); render(); return; }
   if (ds.city) { var d3 = curDay(true); d3.city = ds.city; d3.cityAuto = false; refreshRemark(d3); save(); render(); return; }
   if (ds.dist) { var d4 = curDay(true); d4.dists = (d4.dists || []).filter(function (x) { return x !== ds.dist; }); refreshRemark(d4); save(); render(); return; }
   if (ds.hotel) { var fh = getFn(view.id, true); hotelForm(fh.hotels.find(function (x) { return x.id === ds.hotel; })); return; }
+  if (ds.hqmode) { S().hqMode = ds.hqmode; save(); render(); return; }
   if (ds.defmode) { S().defMode = ds.defmode; save(); render(); return; }
   if (ds.delcity) { if (confirm('Remove ' + ds.delcity + ' from My cities?')) { S().myCities = S().myCities.filter(function (c) { return c !== ds.delcity; }); save(); render(); } return; }
   if (ds.edithotel) { hotelMasterForm(S().hotels.find(function (x) { return x.id === ds.edithotel; })); return; }
   if (ds.editdist) { distForm(S().distributors.find(function (x) { return x.id === ds.editdist; })); return; }
-  if (ds.pick === 'place') { pickList('Place of visit', PORTAL.places.map(function (p) { return { v: p[1], t: p[1] }; }), function (v) { var d = curDay(true); d.place = v; if (purposesFor(v).every(function (p) { return p[1] !== d.purpose; })) d.purpose = ''; refreshRemark(d); save(); render(); }); return; }
+  if (ds.pick === 'place') { pickList('Place of visit', PORTAL.places.map(function (p) { return { v: p[1], t: p[1] }; }), function (v) { var d = curDay(true), wq = d.place; d.place = v; placeChanged(d, wq); if (purposesFor(v).every(function (p) { return p[1] !== d.purpose; })) d.purpose = ''; refreshRemark(d); save(); render(); }); return; }
   if (ds.pick === 'city') { citySearch('City', function (c) { var d = curDay(true); d.city = c; d.cityAuto = false; refreshRemark(d); save(); render(); }); return; }
   if (ds.pick === 'dist') { distPicker(); return; }
   if (ds.pick === 'rocity') { citySearch('RO visit city', function (c) { S().roCity = c; save(); render(); }); return; }
@@ -1362,8 +1393,8 @@ document.addEventListener('click', function (e) {
   else if (a === 'autoremark') { var d6 = curDay(true); d6.remarkEdited = false; refreshRemark(d6); save(); render(); }
   else if (a === 'copyprev') {
     var inf2 = fnInfo(view.id), p = getFn(view.id).days[inf2.dates[inf2.dates.indexOf(view.date) - 1]];
-    var c = JSON.parse(JSON.stringify(p)); delete c.open; delete c.close; delete c.openOverride; c.travelled = ''; c.personal = ''; c.toll = ''; c.other = ''; c.fare = ''; c.ticket = ''; c.expRemark = '';
-    getFn(view.id).days[view.date] = c; save(); render(); toast('Copied. Enter the travelled km.');
+    var c = JSON.parse(JSON.stringify(p)); delete c.open; delete c.close; delete c.openOverride; c.travelled = ''; c.personal = ''; c.ownKm = ''; c.toll = ''; c.other = ''; c.fare = ''; c.ticket = ''; c.expRemark = '';
+    getFn(view.id).days[view.date] = c; save(); render(); toast(c.mode === 'Own Car' ? 'Copied. Enter the travelled km.' : 'Copied');
   }
   else if (a === 'ticust') {
     var d7 = curDay(true), opts = (d7.dists || []).map(function (id) { var x = S().distributors.find(function (z) { return z.id === id; }); return x ? { v: id, t: x.name, sub: x.cust || 'no portal customer' } : null; }).filter(Boolean);
@@ -1384,6 +1415,14 @@ document.addEventListener('click', function (e) {
   else if (a === 'newhotel') hotelMasterForm(null);
   else if (a === 'pastehotels') pasteHotels();
   else if (a === 'backup') { shareFile(new Blob([JSON.stringify(DB)], { type: 'application/json' }), 'TES_backup_' + today() + '.json').then(function () { toast('Backup ready'); }); }
+  else if (a === 'hqchange') {
+    var fq = getFn(view.id, true), lq = hqToChange(fq), mq = defaultMode('SA HQ');
+    if (mq === 'Own Car') { toast('Set the SA HQ travel mode in Settings first'); return; }
+    if (confirm('Change to ' + mq + ' with no mileage?\n' + lq.map(function (dt) { return dmy(dt).slice(0, 5) + (num0(fq.days[dt].travelled) ? ': ' + num(fq.days[dt].travelled) + ' km kept as personal' : ''); }).join('\n'))) {
+      lq.forEach(function (dt) { var dq = fq.days[dt]; dq.mode = mq; modeChanged(dq, 'Own Car'); });
+      save(); render(); toast(lq.length + ' day(s) changed');
+    }
+  }
   else if (a === 'delfn') { if (confirm('Delete all entries for ' + fnInfo(view.id).label + '?')) { delete DB.fns[view.id]; save(); go({ name: 'home' }); } }
 });
 document.addEventListener('click', function (e) { var b = e.target.closest('[data-delphoto]'); if (b) { e.stopPropagation(); if (confirm('Delete this receipt?')) delPhoto(b.dataset.delphoto); } }, true);
