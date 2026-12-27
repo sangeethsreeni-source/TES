@@ -224,7 +224,7 @@ var KEY = 'tesClaim.v1';
 var DEF_SETTINGS = {
   vehicle: '', rate: 13.85, approvedKm: 4950, defFrom: '09:30', defTo: '18:00', defMode: 'Own Car', hqCity: 'VADODARA',
   myCities: ['VADODARA', 'PADRA', 'DABHOI', 'VAGHODIA', 'BODELI', 'CHHOTAUDAIPUR', 'HALOL', 'GODHRA', 'LUNAWADA', 'DAHOD', 'JHALOD', 'DEOGAD-BARIA', 'ANAND', 'NADIAD', 'RAJPIPLA', 'HAZIRA', 'SURAT'],
-  distributors: [], salesGroup: 'BARODA LPG SA', salesGroupId: '337', roCity: 'SURAT', roCust: '', roCustCode: '', hotels: []
+  distributors: [], salesGroup: 'VADODARA LPG SA', salesGroupId: '337', roCity: 'SURAT', roCust: '', roCustCode: '', hotels: []
 };
 var DB;
 function load() {
@@ -233,6 +233,7 @@ function load() {
   for (var k in DEF_SETTINGS) if (DB.settings[k] === undefined) DB.settings[k] = JSON.parse(JSON.stringify(DEF_SETTINGS[k]));
   KMC = null;
   if (DB.kmv !== 2) migrateKm();
+  if (DB.settings.salesGroup === 'BARODA LPG SA' && String(DB.settings.salesGroupId) === '337') { DB.settings.salesGroup = 'VADODARA LPG SA'; save(); }
   var gm = 0;
   Object.keys(DB.fns).forEach(function (id) { (DB.fns[id].hotels || []).forEach(function (h) { if (h.gst !== undefined && h.cgst === undefined) { var g = +h.gst || 0; h.cgst = String(r2(g / 2)); h.sgst = String(r2(g - r2(g / 2))); delete h.gst; gm++; } }); });
   if (gm) save();
@@ -706,7 +707,9 @@ function settingsHTML() {
   h += '<div class="sec"><h3>My cities</h3><div class="muted f">These show as quick picks. Others… searches all ' + num(PORTAL.cities.length) + ' portal cities.</div><div class="chips">' +
     s.myCities.map(function (c) { return '<button class="chip" data-delcity="' + esc(c) + '">' + esc(c) + ' ✕</button>'; }).join('') +
     '<button class="chip add" data-pick="addcity">+ Add city</button></div></div>';
-  h += '<div class="sec"><h3>Distributors</h3><div class="muted f">Short name for the TI remark, TES town, and the portal customer (for the TI Customer column). Sales group: ' + esc(s.salesGroup) + '.</div>' +
+  h += '<div class="sec"><h3>Distributors</h3><div class="muted f">Short name for the TI remark, TES town, and the portal customer (for the TI Customer column). Sales group (from the portal) is used on rows with a customer.</div>' +
+    '<div class="g2 f"><div><label>Sales group</label><input class="in" data-s="salesGroup" value="' + esc(s.salesGroup) + '" autocapitalize="characters"></div>' +
+    '<div><label>Sales group ID</label><input class="in" data-s="salesGroupId" inputmode="numeric" value="' + esc(s.salesGroupId) + '"></div></div>' +
     (s.distributors.length ? '<div class="list f">' + s.distributors.slice().sort(function (a, b) { return a.name.localeCompare(b.name); }).map(function (x) {
       return '<button data-editdist="' + x.id + '">' + esc(x.name) + '<small>' + esc(x.town || 'no town') + (x.custCode ? ' · ' + esc(x.custCode) : ' · <span style="color:var(--bad)">no portal customer</span>') + '</small></button>';
     }).join('') + '</div>' : '') +
